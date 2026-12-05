@@ -8,9 +8,20 @@ on:
 jobs:
   smoke-test:
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [18, 20]
-    runs-on: ubuntu-latest
+        # The README promises Node >= 18 and Python >= 3.9. One leg runs the oldest
+        # supported pair, the other the newest, so both floors are tested on every PR.
+        # The 3.9 leg is pinned to Ubuntu 24.04: setup-python has no Python 3.9 build for
+        # the newer image that ubuntu-latest now points to.
+        include:
+          - node-version: 18
+            python-version: "3.9"
+            os: ubuntu-24.04
+          - node-version: 20
+            python-version: "3.x"
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -19,10 +30,19 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: ${{ matrix.python-version }}
+
+      # Every later step calls `python3`. Fail here if that is not the version this
+      # leg is meant to test, so a green run on the 3.9 leg means the tests ran on 3.9.
+      - name: Confirm python3 is the version under test
+        env:
+          WANT_PYTHON: ${{ matrix.python-version }}
+        run: |
+          python3 --version
+          python3 -c "import os, sys; want = os.environ['WANT_PYTHON']; got = '%d.%d' % sys.version_info[:2]; sys.exit(0 if want == '3.x' or got == want else 'python3 is %s, expected %s' % (got, want))"
 
       - name: Syntax-check .mjs entrypoints
         run: |
