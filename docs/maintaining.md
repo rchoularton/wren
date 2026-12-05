@@ -56,8 +56,9 @@ the checklist top to bottom; it maps every step to an exact command.
 
 ## Where the automation already lives
 
-- **CI** (`.github/workflows/ci.yml`) — on every push and PR, scaffolds a fresh project on
-  Node 18 and 20 and confirms it installs cleanly. This is your safety net.
+- **CI** (`.github/workflows/ci.yml`) — on every push and PR, runs the tests and scaffolds a
+  fresh project on two legs, Node 18 with Python 3.9 and Node 20 with the newest Python 3, and
+  confirms it installs cleanly. This is your safety net.
 - **Docs** (`.github/workflows/docs.yml`) — on every change under `docs/`, rebuilds and
   publishes this website automatically.
 - **Release** (`.github/workflows/release.yml`, optional) — when you push a `v*` tag, drafts

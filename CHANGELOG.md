@@ -3,6 +3,11 @@
 All notable changes to Wren (`create-wren`) are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions are integer-ish semver.
 
+## [Unreleased]
+
+### Changed
+- CI (#67): the test suite now runs on Python 3.9, the oldest version the README promises, as well as the newest Python 3. The two legs are Node 18 with Python 3.9 and Node 20 with the newest Python 3, and each leg fails early if `python3` is not the version it is meant to test. Before this, CI ran the newest Python only.
+
 ## [0.13.0] - 2026-12-05
 
 Submission-grade audit: `/claim-audit`, `/consistency-check`, `/code-capsule` and
