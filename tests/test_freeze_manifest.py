@@ -166,8 +166,13 @@ def test_symlinked_script_input_directory_and_frozen_file_are_refused(proj):
     assert p.returncode == 2 and "symlink" in p.stderr
 
 
+# Explicit short ids: pytest puts the test id in the PYTEST_CURRENT_TEST environment variable, and
+# Linux refuses to start a subprocess when one environment string is longer than 128 KiB. An id
+# generated from the 200,000-byte payload made the `proj` fixture's `git init` fail there.
 @pytest.mark.parametrize("payload", [b"[" * 200000, b"\xff\xfe", b'{"schema": NaN}', b"", b"[]", b'"x"',
-                                     b'{"schema": 1, "outputs": [], "x": ' + b"[" * 100000])
+                                     b'{"schema": 1, "outputs": [], "x": ' + b"[" * 100000],
+                         ids=["deep nesting", "not utf-8", "NaN constant", "empty file", "top-level list",
+                              "top-level string", "deep nesting inside an object"])
 def test_hostile_spec_files_give_exit_2_without_traceback(proj, payload):
     (proj / "spec.json").write_bytes(payload)
     p = H.run(H.FREEZE, proj, "build", "my-paper", "--version", "1", "--spec", "spec.json")
