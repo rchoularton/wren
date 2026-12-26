@@ -28,13 +28,14 @@ import hashlib
 import json
 import re
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 CONFIG_PATH = PROJECT_ROOT / "research-config.yml"
 STATE_REL = ".claude/wren-state.json"
 STATE_FORMAT = 1
+NEW_SUFFIX = re.compile(r"\.new(-[0-9TZ-]+)?$")
 
 
 def set_root(root: Path) -> None:
@@ -58,8 +59,7 @@ def load_config() -> dict:
             f"No {CONFIG_PATH.name} found. Copy research-config.example.yml to "
             "research-config.yml (or run the scaffolder) first."
         )
-    with CONFIG_PATH.open() as f:
-        return yaml.safe_load(f) or {}
+    return yaml.safe_load(CONFIG_PATH.read_bytes().decode("utf-8")) or {}
 
 
 def derive_memory_slug(root: str) -> str:
@@ -133,19 +133,43 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def read_utf8(path: Path) -> str:
+    """Read as UTF-8 with line endings untouched (never the platform default)."""
+    return path.read_bytes().decode("utf-8")
+
+
+def write_utf8(path: Path, text: str) -> None:
+    """Write UTF-8 bytes with no newline translation, so recorded digests match everywhere."""
+    path.write_bytes(text.encode("utf-8"))
+
+
+def _str_dict(value) -> bool:
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+
+
 def load_state() -> dict:
+    """The state file, or an empty state when it is missing or malformed."""
     path = PROJECT_ROOT / STATE_REL
-    state = {"format": STATE_FORMAT, "rendered": {}, "mcp_servers": {}, "kept": []}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-            if isinstance(data, dict):
-                state["rendered"] = dict(data.get("rendered") or {})
-                state["mcp_servers"] = dict(data.get("mcp_servers") or {})
-                state["kept"] = list(data.get("kept") or [])
-        except (ValueError, OSError):
-            pass  # unreadable state = no record; every differing file is then treated as edited
-    return state
+    empty = {"format": STATE_FORMAT, "rendered": {}, "mcp_servers": {}, "kept": [],
+             "new_files": {}, "new_digests": {}}
+    if not path.exists():
+        return empty
+    try:
+        data = json.loads(read_utf8(path))
+    except (ValueError, OSError):
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    rendered = data.get("rendered", {})
+    servers = data.get("mcp_servers", {})
+    kept = data.get("kept", [])
+    new_files = data.get("new_files", {})
+    new_digests = data.get("new_digests", {})
+    if not (_str_dict(rendered) and _str_dict(servers) and _str_dict(new_files) and _str_dict(new_digests)
+            and isinstance(kept, list) and all(isinstance(k, str) for k in kept)):
+        return empty  # wrong field types: treated as no state
+    return {"format": STATE_FORMAT, "rendered": dict(rendered), "mcp_servers": dict(servers),
+            "kept": list(kept), "new_files": dict(new_files), "new_digests": dict(new_digests)}
 
 
 def save_state(state: dict) -> None:
@@ -155,10 +179,43 @@ def save_state(state: dict) -> None:
         "format": STATE_FORMAT,
         "rendered": dict(sorted(state["rendered"].items())),
         "mcp_servers": dict(sorted(state["mcp_servers"].items())),
-        # rendered files the last run kept because they were edited (a <name>.new sits beside each)
+        # rendered files the last run kept because they were edited, and where the fresh
+        # render was written beside each
         "kept": sorted(state["kept"]),
+        "new_files": dict(sorted(state["new_files"].items())),
+        # digests of the .new files setup itself wrote, so it can tell them from yours
+        "new_digests": dict(sorted(state["new_digests"].items())),
     }
-    path.write_text(json.dumps(out, indent=2) + "\n")
+    write_utf8(path, json.dumps(out, indent=2) + "\n")
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def write_new_file(rel: str, fresh: str, state: dict) -> str:
+    """Write the fresh render beside `rel` as `<rel>.new` and return that path.
+
+    An existing `.new` is replaced only when it is identical to what is being written or is
+    something setup wrote earlier. Otherwise it is yours: the fresh render goes to
+    `<rel>.new-<timestamp>` instead.
+    """
+    new_rel = rel + ".new"
+    new_path = PROJECT_ROOT / new_rel
+    if new_path.exists():
+        digest = sha256_file(new_path)
+        if digest != sha256_text(fresh) and state["new_digests"].get(new_rel) != digest:
+            new_rel = f"{rel}.new-{_stamp()}"
+            new_path = PROJECT_ROOT / new_rel
+            n = 1
+            while new_path.exists() and sha256_file(new_path) != sha256_text(fresh):
+                n += 1
+                new_rel = f"{rel}.new-{_stamp()}-{n}"
+                new_path = PROJECT_ROOT / new_rel
+    write_utf8(new_path, fresh)
+    state["new_digests"][new_rel] = sha256_text(fresh)
+    state["new_files"][rel] = new_rel
+    return new_rel
 
 
 def template_outputs(tokens: dict) -> list:
@@ -167,9 +224,13 @@ def template_outputs(tokens: dict) -> list:
     for tmpl in sorted(PROJECT_ROOT.rglob("*.template.*")):
         if "node_modules" in tmpl.parts or ".git" in tmpl.parts:
             continue
+        if ".claude" in tmpl.relative_to(PROJECT_ROOT).parts[:1] and "worktrees" in tmpl.parts:
+            continue
+        if NEW_SUFFIX.search(tmpl.name):
+            continue  # a <name>.new left beside a template is not a template
         # foo.template.md -> foo.md ; .mcp.json.template is handled by mcp_servers()
         target = tmpl.with_name(tmpl.name.replace(".template", ""))
-        outputs.append((str(target.relative_to(PROJECT_ROOT)), substitute(tmpl.read_text(), tokens)))
+        outputs.append((str(target.relative_to(PROJECT_ROOT)), substitute(read_utf8(tmpl), tokens)))
     return outputs
 
 
@@ -178,7 +239,7 @@ def write_rendered(rel: str, fresh: str, state: dict, messages: list) -> None:
     target = PROJECT_ROOT / rel
     fresh_digest = sha256_text(fresh)
     if not target.exists():
-        target.write_text(fresh)
+        write_utf8(target, fresh)
         state["rendered"][rel] = fresh_digest
         return
     disk_digest = sha256_file(target)
@@ -186,15 +247,15 @@ def write_rendered(rel: str, fresh: str, state: dict, messages: list) -> None:
         state["rendered"][rel] = fresh_digest  # already current; remember it
         return
     if state["rendered"].get(rel) == disk_digest:
-        target.write_text(fresh)  # not edited since it was last written
+        write_utf8(target, fresh)  # not edited since it was last written
         state["rendered"][rel] = fresh_digest
         return
     # Edited by hand (a record exists and differs), or no record to say otherwise.
-    target.with_name(target.name + ".new").write_text(fresh)
+    new_rel = write_new_file(rel, fresh, state)
     state["kept"].append(rel)
     messages.append(
         f"  ! {rel} differs from what setup last wrote, so it was kept. "
-        f"The fresh render is in {rel}.new — merge what you want, then delete the .new file."
+        f"The fresh render is in {new_rel} — merge what you want, then delete the .new file."
     )
 
 
@@ -255,6 +316,8 @@ def merge_mcp(disk_text: str, fresh_servers: dict, recorded: dict):
     merged_servers = dict(fresh_servers)
     for name, entry in disk_servers.items():
         if name not in fresh_servers:
+            if recorded.get(name) == server_digest(entry):
+                continue  # setup wrote it earlier and the config no longer enables it
             merged_servers[name] = entry
     merged = {"mcpServers": merged_servers}
     for key, value in disk.items():
@@ -274,19 +337,19 @@ def write_mcp(cfg: dict, state: dict, messages: list):
     recorded = state["mcp_servers"]
     result = fresh
     if target.exists():
-        disk_text = target.read_text()
+        disk_text = read_utf8(target)
         merged = merge_mcp(disk_text, fresh_servers, recorded)
         if merged is None:
-            target.with_name(".mcp.json.new").write_text(fresh)
+            new_rel = write_new_file(rel, fresh, state)
             state["kept"].append(rel)
             messages.append(
                 "  ! .mcp.json has a server this renderer generates that was changed by hand, "
                 "or cannot be read as JSON, so it was kept. The fresh render is in "
-                ".mcp.json.new — merge what you want, then delete the .new file."
+                f"{new_rel} — merge what you want, then delete the .new file."
             )
             return rel
         result = merged
-    target.write_text(result)
+    write_utf8(target, result)
     state["rendered"][rel] = sha256_text(result)
     state["mcp_servers"] = {n: server_digest(e) for n, e in fresh_servers.items()}
     return rel
@@ -320,7 +383,7 @@ def baseline(cfg: dict, tokens: dict) -> list:
             state["rendered"][mcp_rel] = sha256_text(mcp_fresh_text(servers))
             recorded.append(mcp_rel)
         try:
-            disk_servers = json.loads(target.read_text()).get("mcpServers", {})
+            disk_servers = json.loads(read_utf8(target)).get("mcpServers", {})
         except (ValueError, AttributeError):
             disk_servers = {}
         if isinstance(disk_servers, dict):
@@ -337,8 +400,46 @@ def render_protected_paths(cfg: dict) -> str | None:
     out = PROJECT_ROOT / ".claude" / "hooks" / "protected_paths.txt"
     header = "# Auto-generated from research-config.yml (paths.protected_write_paths).\n"
     header += "# One path prefix per line. Writes starting with any line are blocked.\n"
-    out.write_text(header + "\n".join(protected) + ("\n" if protected else ""))
+    write_utf8(out, header + "\n".join(protected) + ("\n" if protected else ""))
     return str(out.relative_to(PROJECT_ROOT))
+
+
+def check_only(cfg: dict, tokens: dict, template_map: dict) -> list:
+    """Which rendered files the next render would keep (a hand edit sits in them).
+
+    Writes nothing. `template_map` maps a template path (relative to the project) to the file
+    whose content will be that template after the installer copies the new package in. Used
+    for the installer's preview. A file with no record counts as unedited when it matches a
+    render of the project's existing templates (what --baseline-only would record).
+    """
+    state = load_state()
+    existing = dict(template_outputs(tokens))
+    post = dict(existing)
+    for tmpl_rel, src in template_map.items():
+        if ".template." not in tmpl_rel:
+            continue
+        tp = Path(tmpl_rel)
+        out_rel = tp.with_name(tp.name.replace(".template", "")).as_posix()
+        post[out_rel] = substitute(read_utf8(Path(src)), tokens)
+    kept = []
+    for rel, fresh in sorted(post.items()):
+        target = PROJECT_ROOT / rel
+        if not target.exists():
+            continue
+        disk = sha256_file(target)
+        if disk == sha256_text(fresh):
+            continue
+        recorded = state["rendered"].get(rel)
+        if recorded is None and rel in existing and sha256_text(existing[rel]) == disk:
+            recorded = disk
+        if recorded != disk:
+            kept.append(rel)
+    target = PROJECT_ROOT / ".mcp.json"
+    has_template = (PROJECT_ROOT / ".mcp.json.template").exists() or ".mcp.json.template" in template_map
+    if has_template and target.exists():
+        if merge_mcp(read_utf8(target), mcp_servers(cfg), state["mcp_servers"]) is None:
+            kept.append(".mcp.json")
+    return sorted(kept)
 
 
 def main(argv: list) -> None:
@@ -346,6 +447,13 @@ def main(argv: list) -> None:
     if "--root" in argv:
         root = argv[argv.index("--root") + 1]
         set_root(Path(root))
+    if "--check-only" in argv:
+        cfg = load_config() if CONFIG_PATH.exists() else {}
+        tmap = {}
+        if "--template-map" in argv:
+            tmap = json.loads(read_utf8(Path(argv[argv.index("--template-map") + 1])))
+        print(json.dumps({"kept": check_only(cfg, build_tokens(cfg), tmap)}))
+        return
     cfg = load_config()
     tokens = build_tokens(cfg)
 
@@ -358,6 +466,7 @@ def main(argv: list) -> None:
 
     state = load_state()
     state["kept"] = []
+    state["new_files"] = {}
     messages: list = []
     rendered = []
     for rel, fresh in template_outputs(tokens):

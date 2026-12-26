@@ -15,7 +15,7 @@ You'll answer a few prompts (name, project namespace, database backend, referenc
 
 The scaffolder then renders your templates, installs the hooks, and runs a verification pass. A green summary means you're ready.
 
-> Upgrading an existing project? Run the same command on its folder (add `--dry-run` to preview). Your papers, corpus memory and files you edited are kept. See [docs/upgrading.md](docs/upgrading.md).
+> Upgrading an existing project? Run the same command on its folder (preview first with `npm create wren@latest my-research -- --dry-run`; the `--` matters). Your papers, corpus memory and files you edited are kept. See [docs/upgrading.md](docs/upgrading.md).
 
 ## 2. (Optional) add secrets
 

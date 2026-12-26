@@ -30,7 +30,7 @@ You'll answer a few prompts (name, project namespace, database backend, referenc
 The scaffolder then renders your templates, installs the hooks, and runs a verification pass. A green summary means you're ready.
 
 !!! info "Already have a project?"
-    Run the same command on its folder to upgrade it. See [Upgrading](upgrading.md).
+    Run the same command on its folder to upgrade it. Preview first with `npm create wren@latest my-research -- --dry-run`. See [Upgrading](upgrading.md).
 
 ## 2. (Optional) add secrets
 

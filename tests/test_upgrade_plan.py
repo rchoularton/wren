@@ -82,7 +82,7 @@ def old_project(tmp_path):
     write(proj, "ROADMAP.md", "MY ROADMAP\n")
     write(proj, "legacy.md", "a file an old release shipped\n")  # no longer shipped
     write(proj, "my_analysis.py", "mine\n")                        # researcher's own
-    write(proj, ".claude/settings.json.new", "an older .new\n")
+    write(proj, ".claude/settings.json.new", "settings OLD\n")   # an older Wren version: safe to replace
     return proj
 
 
@@ -172,7 +172,7 @@ def test_apply_changes_what_the_plan_says_and_deletes_nothing(package, old_proje
     record = (old_project / out["record"]).read_text()
     assert out["record"].startswith("outputs/_logs/wren-upgrade-") and out["record"].endswith(".md")
     for path in ("README.md", ".claude/settings.json", "legacy.md", "research_memory/open_questions.md"):
-        assert f"`{path}`" in record
+        assert f"`{path}" in record
     assert "0.1.0" in record and "0.2.0" in record
 
 

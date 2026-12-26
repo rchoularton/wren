@@ -22,6 +22,13 @@ Run before the version-bump commit (see RELEASING.md), commit the result:
     python3 scripts/setup/build_release_fingerprints.py
 
 `--check` rebuilds in memory and exits 1 if the committed file would change.
+
+Two refusals protect the list from a shallow or partial clone:
+  - no `v*` tags at all: the list would cover only the current tree;
+  - a tag the committed file recorded is missing now: a list built without it would
+    forget every digest that only that release had. (Digests of unreleased working trees,
+    which earlier runs also recorded, are not tags and may be replaced.)
+Fix either with `git fetch --tags`.
 Output is deterministic: sorted keys, sorted digests, fixed formatting.
 """
 from __future__ import annotations
@@ -140,24 +147,50 @@ def blob_digests(root: Path, blobs: set) -> dict:
     return out
 
 
-def build(root: Path) -> dict:
+def build(root: Path) -> tuple:
+    """Returns ({path: [digests]}, [tags used])."""
     digests = {}  # path -> set of digests
 
     for path, digest in current_tree_digests(root).items():
         digests.setdefault(path, set()).add(digest)
 
-    per_tag = {tag: tag_entries(root, tag) for tag in list_tags(root)}
+    tags = list_tags(root)
+    old_path = root / OUT_REL
+    old = json.loads(old_path.read_bytes().decode("utf-8")) if old_path.exists() else {}
+    check_not_lossy(old, tags)
+    per_tag = {tag: tag_entries(root, tag) for tag in tags}
     all_blobs = {b for entries in per_tag.values() for b in entries.values()}
     by_blob = blob_digests(root, all_blobs)
     for entries in per_tag.values():
         for path, blob in entries.items():
             digests.setdefault(path, set()).add(by_blob[blob])
 
-    return {path: sorted(d) for path, d in sorted(digests.items())}
+    return {path: sorted(d) for path, d in sorted(digests.items())}, tags
 
 
-def render(paths: dict) -> str:
-    lines = ["{", f'  "format": {FORMAT},', '  "paths": {']
+class RefuseToWrite(Exception):
+    """The new list would be worse than the committed one."""
+
+
+def check_not_lossy(old: dict, tags: list) -> None:
+    """Raise if `tags` (the tags found now) lacks a tag the committed file recorded, or is empty."""
+    if not tags:
+        raise RefuseToWrite(
+            "No git tags matching v* were found, so the list would cover only the current tree "
+            "and every earlier release would be forgotten. Run `git fetch --tags` and try again."
+        )
+    missing = sorted(set(old.get("tags", [])) - set(tags))
+    if missing:
+        raise RefuseToWrite(
+            "The committed list was built with tags that are missing here: "
+            + ", ".join(missing)
+            + ". Writing now would drop the digests that only those releases have. "
+            "Run `git fetch --tags` and try again."
+        )
+
+
+def render(paths: dict, tags: list = ()) -> str:
+    lines = ["{", f'  "format": {FORMAT},', f'  "tags": {json.dumps(sorted(tags))},', '  "paths": {']
     items = sorted(paths.items())
     for i, (path, ds) in enumerate(items):
         comma = "," if i < len(items) - 1 else ""
@@ -168,18 +201,22 @@ def render(paths: dict) -> str:
 
 def main(argv: list) -> int:
     check = "--check" in argv
-    text = render(build(PROJECT_ROOT))
+    try:
+        paths, tags = build(PROJECT_ROOT)
+    except RefuseToWrite as e:
+        print(f"Refusing to write {OUT_REL}: {e}", file=sys.stderr)
+        return 1
+    text = render(paths, tags)
     out = PROJECT_ROOT / OUT_REL
     if check:
-        if out.exists() and out.read_text() == text:
+        if out.exists() and out.read_bytes().decode("utf-8") == text:
             print(f"{OUT_REL} is up to date.")
             return 0
         print(f"{OUT_REL} is out of date. Run: python3 scripts/setup/build_release_fingerprints.py")
         return 1
-    out.write_text(text)
-    paths = json.loads(text)["paths"]
+    out.write_bytes(text.encode("utf-8"))
     pairs = sum(len(v) for v in paths.values())
-    print(f"Wrote {OUT_REL}: {len(paths)} paths, {pairs} path+content pairs.")
+    print(f"Wrote {OUT_REL}: {len(paths)} paths, {pairs} path+content pairs, {len(tags)} tags.")
     return 0
 
 

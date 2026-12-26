@@ -119,7 +119,7 @@ def test_unattended_upgrade_proceeds_and_keeps_edits(project, tmp_path):
     records = list((project / "outputs" / "_logs").glob("wren-upgrade-*.md"))
     assert len(records) == 1
     text = records[0].read_text()
-    assert "`README.md`" in text and "`CLAUDE.md`" in text and "`research_memory/semantic/gaps/GAPS.md`" in text
+    assert "`README.md" in text and "`CLAUDE.md" in text and "`research_memory/semantic/gaps/GAPS.md`" in text
     assert "README.md" in proc.stdout and "still on your old content" in proc.stdout
     assert "outputs/_logs/wren-upgrade-" in proc.stdout
 
