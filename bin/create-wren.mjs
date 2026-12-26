@@ -256,7 +256,7 @@ function previewRenderedKept(root, plan) {
     const mapPath = join(dir, 'templates.json');
     writeFileSync(mapPath, JSON.stringify(map));
     const out = execFileSync('python3', [
-      resolve(PACKAGE_ROOT, 'scripts/setup/render_templates.py'), '--check-only', '--root', root, '--template-map', mapPath,
+      '-B', resolve(PACKAGE_ROOT, 'scripts/setup/render_templates.py'), '--check-only', '--root', root, '--template-map', mapPath,
     ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     return JSON.parse(out).kept || [];
   } catch {
@@ -269,8 +269,9 @@ function previewRenderedKept(root, plan) {
 // Run one of the package's setup scripts on the project (never the project's own copy, which
 // may be an old version the researcher kept).
 function runPackageScript(name, root, extra = []) {
-  execFileSync('python3', [resolve(PACKAGE_ROOT, 'scripts/setup', name), '--root', root, ...extra], {
-    stdio: 'inherit', cwd: root,
+  // -B: do not write __pycache__ into the package folder (it may be a shared npm cache copy).
+  execFileSync('python3', ['-B', resolve(PACKAGE_ROOT, 'scripts/setup', name), '--root', root, ...extra], {
+    stdio: 'inherit', cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
   });
 }
 

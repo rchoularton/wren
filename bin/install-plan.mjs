@@ -42,6 +42,8 @@ export function shouldShip(rel) {
   if (top === 'node_modules' || top === '.git') return false;
   if (rel.startsWith('.claude/worktrees/')) return false;
   if (base === '.DS_Store' || base.endsWith('.tgz')) return false;
+  // Compiled Python is a by-product of running the scripts, never part of the kit.
+  if (parts.includes('__pycache__') || base.endsWith('.pyc') || base.endsWith('.pyo')) return false;
   if (RENDERED.has(rel)) return false;
   // Contributor-only test harness — never ships into a scaffolded project.
   if (top === 'tests' || rel === 'requirements-dev.txt') return false;
@@ -75,7 +77,7 @@ export function listPackageFiles(packageRoot, targetAbs = null) {
       const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
       if (ent.isDirectory()) {
         const top = rel.split('/')[0];
-        if (top === 'node_modules' || top === '.git' || rel === '.claude/worktrees') continue;
+        if (top === 'node_modules' || top === '.git' || rel === '.claude/worktrees' || ent.name === '__pycache__') continue;
         walk(rel);
       } else if (ent.isFile() && shouldShip(rel)) {
         out.push({ src: rel, dest: installedName(rel) });

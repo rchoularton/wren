@@ -366,3 +366,32 @@ def test_m_an_upgrade_inside_a_larger_repository_does_not_create_a_nested_one(tm
     proc = install(tmp_path, INSTALLER, proj, "--yes")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert not (proj / ".git").exists()
+
+
+# N -------------------------------------------------------------------------------------------
+
+def test_n_compiled_python_in_the_package_is_never_installed(package, tmp_path):
+    write(package, "scripts/setup/__pycache__/render_templates.cpython-39.pyc", "bytecode")
+    write(package, "__pycache__/x.pyc", "bytecode")
+    write(package, "scripts/old.pyo", "bytecode")
+    out = run("plan", package, tmp_path / "fresh", tmp_path)
+    assert not [i for i in out["plan"]["items"] if "__pycache__" in i["dest"] or i["dest"].endswith((".pyc", ".pyo"))]
+
+    # and when scanning a project for files that are "no longer shipped"
+    proj = tmp_path / "proj"
+    write(proj, "research-config.yml", "x\n")
+    write(proj, "scripts/setup/__pycache__/gone.cpython-39.pyc", "bytecode")
+    fp = dict(FINGERPRINTS, **{"scripts/setup/__pycache__/gone.cpython-39.pyc": [sha("bytecode")]})
+    out = run("plan", package, proj, tmp_path, fingerprints=fp)
+    assert "scripts/setup/__pycache__/gone.cpython-39.pyc" not in out["plan"]["noLongerShipped"]
+
+
+def test_n_the_installer_does_not_write_bytecode_into_the_package(project, tmp_path):
+    pycache = REPO_ROOT / "scripts" / "setup" / "__pycache__"
+    shutil.rmtree(pycache, ignore_errors=True)
+    env = {k: v for k, v in env_for(tmp_path).items() if k != "PYTHONDONTWRITEBYTECODE"}
+    proc = subprocess.run([NODE, str(INSTALLER), "--yes", str(project)], capture_output=True, text=True,
+                          env=env, cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not pycache.exists(), "the installer's python steps wrote bytecode into the package folder"
+    assert not list(project.rglob("*.pyc.new"))
