@@ -38,9 +38,15 @@ Replace `X.Y.Z` with the new version throughout.
    npm version X.Y.Z --no-git-tag-version
    ```
 
+   Then regenerate the release fingerprints, which the upgrade path uses to tell an unedited Wren file from an edited one. Do this after the bump and the changelog edit, because `package.json` and `CHANGELOG.md` are among the files it hashes, and before the commit in step 4:
+   ```bash
+   python3 scripts/setup/build_release_fingerprints.py
+   ```
+   It needs the release tags locally (`git fetch --tags`). `tests/test_release_fingerprints.py` fails if a shipped file is missing from the result.
+
 4. **Commit** the bump + changelog:
    ```bash
-   git add package.json CHANGELOG.md
+   git add package.json CHANGELOG.md scripts/setup/release_fingerprints.json
    git commit -m "chore: release X.Y.Z"
    ```
 

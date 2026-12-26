@@ -2,30 +2,44 @@
 /**
  * create-wren
  *
- * Interactive scaffolder for Wren. Run as an npm initializer:
+ * Scaffolder and upgrader for Wren. Run as an npm initializer:
  *
  *     npm create wren@latest my-research
+ *     npm create wren@latest my-research --dry-run     # preview only, changes nothing
+ *     npm create wren@latest my-research --yes         # no questions, no confirmation
  *
- * It copies the kit's template tree into the target directory, prompts for the
- * handful of fields that make the project yours, writes research-config.yml,
- * then renders templates + installs hooks by delegating to the shared Python
- * renderer (the same one `./setup.sh` uses).
+ * Three cases, decided by what is in the target folder:
+ *   - empty or absent:   new project. Copies the kit, asks a handful of questions,
+ *                        writes research-config.yml, then renders templates and installs
+ *                        hooks through the shared Python renderer (the one `./setup.sh` uses).
+ *   - has research-config.yml:  upgrade. Skips the questions and never rewrites the config.
+ *   - anything else:     install into an existing folder. Asks the questions.
+ * In the last two cases the installer builds a plan first, shows counts and the files it will
+ * keep, asks to confirm, then applies it (bin/install-plan.mjs). A Wren file you changed is
+ * kept and the new version is written beside it as <name>.new. Your papers, corpus memory,
+ * outputs manifest and roadmap are never touched. Nothing is ever deleted. A dated record
+ * of what was done goes to outputs/_logs/.
  *
  * Zero runtime dependencies — Node built-ins only.
  */
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, existsSync, mkdirSync, readdirSync, cpSync, renameSync } from 'node:fs';
-import { resolve, relative, basename, sep } from 'node:path';
+import { writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wrenAnsi, wrenPlain } from './wren-art.mjs';
+import {
+  detectMode, buildPlan, applyPlan, loadFingerprints, previewText, counts, writeRecord,
+  closingNotes, readVersion,
+} from './install-plan.mjs';
 
 const rl = createInterface({ input: stdin, output: stdout });
 
 // Fall back to defaults when there's no interactive terminal (CI, piped input,
 // `--yes`). Keeps scripted scaffolding deterministic instead of hanging on EOF.
 const NONINTERACTIVE = !stdin.isTTY || process.argv.includes('--yes') || process.argv.includes('-y');
+const DRY_RUN = process.argv.includes('--dry-run');
 
 async function ask(question, fallback) {
   const suffix = fallback ? ` [${fallback}]` : '';
@@ -83,32 +97,6 @@ function yamlDq(value) {
   return `"${s}"`;
 }
 
-// Paths never copied into a fresh project: VCS/build noise and the *rendered*
-// outputs (the .template / .example sources are copied instead).
-// `.gitignore` ships as the non-dot `gitignore` (npm strips real dotfiles from
-// tarballs) and is renamed after copy; `.npmignore` is maintainer-only.
-const RENDERED = new Set([
-  'research-config.yml', 'CLAUDE.md', 'CLAUDE_REFERENCE.md', '.mcp.json', '.env',
-  '.gitignore', '.npmignore',
-]);
-function copyFilter(targetAbs) {
-  return (src) => {
-    if (src === targetAbs) return false; // never recurse into the target
-    const rel = relative(PACKAGE_ROOT, src);
-    if (!rel || rel.startsWith('..')) return true;
-    const top = rel.split(sep)[0];
-    if (top === 'node_modules' || top === '.git') return false;
-    const base = basename(src);
-    if (base === '.DS_Store' || base.endsWith('.tgz')) return false;
-    if (RENDERED.has(rel)) return false;
-    // Contributor-only test harness — never ships into a scaffolded project.
-    if (top === 'tests' || rel === 'requirements-dev.txt') return false;
-    // Drop generated audit/run logs but keep the .gitkeep that holds the dir.
-    if (rel.includes(`${sep}_logs${sep}`) && base !== '.gitkeep') return false;
-    return true;
-  };
-}
-
 async function resolveTargetDir() {
   // First non-flag positional is the target dir (so `--yes my-research` works).
   let arg = process.argv.slice(2).find((a) => !a.startsWith('-'));
@@ -116,52 +104,12 @@ async function resolveTargetDir() {
     arg = await ask('\n  New project directory', 'my-research');
   }
   const target = resolve(process.cwd(), arg);
-  if (existsSync(target) && readdirSync(target).length > 0) {
-    const proceed = await askYesNo(`  ${arg} already exists and is not empty. Continue and merge into it?`, false);
-    if (!proceed) {
-      console.log('  Aborted. Choose an empty directory name and re-run.\n');
-      rl.close();
-      process.exit(1);
-    }
-  }
   return target;
 }
 
-async function main() {
-  // The wren, at the one startup moment. Colored on a real terminal, plain
-  // blocks under NO_COLOR, nothing when piped/CI (keeps scripted output clean).
-  if (stdout.isTTY) {
-    console.log('\n' + (process.env.NO_COLOR ? wrenPlain : wrenAnsi));
-  }
-  console.log('\n  Wren — setup\n  ' + '─'.repeat(40) + '\n');
-  console.log('  Scaffolds a new project directory, then asks a few questions.');
-  console.log('  Everything is editable later in research-config.yml — re-run');
-  console.log('  ./setup.sh any time.\n');
-
-  preflight();
-
-  const root = await resolveTargetDir();
-
-  // Copy the kit into the target before prompting, so setup.sh + the renderer
-  // are present to run.
-  mkdirSync(root, { recursive: true });
-  console.log(`\n  Copying Wren into ${relative(process.cwd(), root) || '.'} …`);
-  cpSync(PACKAGE_ROOT, root, { recursive: true, filter: copyFilter(root) });
-
-  // npm can't ship a real `.gitignore`, so the kit carries it as `gitignore`.
-  // Restore the dotfile name in the new project.
-  const shippedIgnore = resolve(root, 'gitignore');
-  if (existsSync(shippedIgnore)) renameSync(shippedIgnore, resolve(root, '.gitignore'));
-
-  // Initialise a git repo so the project is version-controlled from the start,
-  // and so any tool that consults `.gitignore` (e.g. the scrub check) behaves
-  // correctly. Tolerate git being absent — it must never block setup.
-  try {
-    execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'ignore' });
-  } catch {
-    /* git not installed — fine, the project just isn't a repo yet */
-  }
-
+// First-run questions, then research-config.yml. Only for new projects and installs into an
+// existing folder; an upgrade never asks and never rewrites the config.
+async function writeFirstRunConfig(root) {
   const authorName = await ask('  Your name', 'Jane Researcher');
   const orcid = await ask('  ORCID (optional)', '');
   const email = await ask('  Email (optional, for digest drafts)', '');
@@ -253,30 +201,134 @@ tiers:
   research_memory: ${enableCorpus}
 `;
 
-  const configPath = resolve(root, 'research-config.yml');
-  if (existsSync(configPath)) {
-    const overwrite = await askYesNo('\n  research-config.yml exists. Overwrite?', false);
-    if (overwrite) writeFileSync(configPath, config);
-    else console.log('  Keeping existing config. Running render only.\n');
-  } else {
-    writeFileSync(configPath, config);
+  writeFileSync(resolve(root, 'research-config.yml'), config);
+}
+
+async function main() {
+  // The wren, at the one startup moment. Colored on a real terminal, plain
+  // blocks under NO_COLOR, nothing when piped/CI (keeps scripted output clean).
+  if (stdout.isTTY) {
+    console.log('\n' + (process.env.NO_COLOR ? wrenPlain : wrenAnsi));
   }
+  console.log('\n  Wren — setup\n  ' + '─'.repeat(40) + '\n');
+  console.log('  Scaffolds a new project folder, or upgrades an existing Wren project in place.');
+  console.log('  A new project asks a few questions; everything is editable later in');
+  console.log('  research-config.yml — re-run ./setup.sh any time.\n');
+
+  if (!DRY_RUN) preflight();
+
+  const root = await resolveTargetDir();
+  const label = relative(process.cwd(), root) || '.';
+  const mode = detectMode(root);
+  const oldVersion = mode === 'fresh' ? '' : readVersion(root);
+  const newVersion = readVersion(PACKAGE_ROOT);
+
+  const plan = buildPlan({
+    packageRoot: PACKAGE_ROOT,
+    target: root,
+    mode,
+    fingerprints: loadFingerprints(PACKAGE_ROOT),
+  });
+
+  if (mode === 'upgrade') {
+    console.log(`\n  ${label} is an existing Wren project${oldVersion ? ` (version ${oldVersion})` : ''}.`);
+    console.log(`  Upgrading to ${newVersion || 'this version'}. No first-run questions; research-config.yml is not touched.\n`);
+  } else if (mode === 'existing') {
+    console.log(`\n  ${label} already has files in it but no research-config.yml.`);
+    console.log('  Installing Wren into it. Files that clash with Wren files are kept; the new version goes beside them as <name>.new.\n');
+  }
+
+  if (mode === 'fresh') {
+    if (DRY_RUN) {
+      console.log(`\n  Dry run: would install ${counts(plan).added} files into ${label} and ask the first-run questions. Nothing was changed.\n`);
+      rl.close();
+      return;
+    }
+  } else {
+    console.log(previewText(plan, label));
+    if (DRY_RUN) {
+      console.log('\n  Dry run: nothing was changed.\n');
+      rl.close();
+      return;
+    }
+    if (!(await askYesNo('\n  Go ahead?', true))) {
+      console.log('  Aborted. Nothing was changed.\n');
+      rl.close();
+      process.exit(1);
+    }
+  }
+
+  // Before the new templates replace the old ones, record which rendered files
+  // (CLAUDE.md, .mcp.json, ...) the researcher has not edited. Needs the new renderer
+  // run against the project as it is now; it writes only the state file.
+  if (mode === 'upgrade') {
+    try {
+      execFileSync('python3', [
+        resolve(PACKAGE_ROOT, 'scripts/setup/render_templates.py'), '--baseline-only', '--root', root,
+      ], { stdio: 'inherit' });
+    } catch {
+      console.log('  Could not record which rendered files are unedited (see above). Any rendered file that');
+      console.log('  differs from a fresh render will be kept, with the new version beside it as <name>.new.');
+    }
+  }
+
+  // Copy the kit into the target before prompting, so setup.sh + the renderer
+  // are present to run.
+  console.log(`\n  Copying Wren into ${label} …`);
+  applyPlan({ packageRoot: PACKAGE_ROOT, target: root, plan });
+
+  // Initialise a git repo so the project is version-controlled from the start,
+  // and so any tool that consults `.gitignore` (e.g. the scrub check) behaves
+  // correctly. Skip when the folder already is one. Tolerate git being absent —
+  // it must never block setup.
+  if (!existsSync(resolve(root, '.git'))) {
+    try {
+      execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'ignore' });
+    } catch {
+      /* git not installed — fine, the project just isn't a repo yet */
+    }
+  }
+
+  if (mode !== 'upgrade') await writeFirstRunConfig(root);
   rl.close();
 
-  console.log('\n  Wrote research-config.yml. Running setup (render + hooks + verify)…\n');
+  console.log(mode === 'upgrade'
+    ? '\n  Running setup (render + hooks + verify)…\n'
+    : '\n  Wrote research-config.yml. Running setup (render + hooks + verify)…\n');
+  let setupFailed = false;
   try {
     // setup.sh ensures PyYAML, renders templates, installs hooks, and verifies.
     execFileSync('bash', [resolve(root, 'setup.sh')], { stdio: 'inherit', cwd: root });
   } catch (e) {
+    setupFailed = true;
+  }
+
+  // Rendered files the renderer kept because they were edited leave a <name>.new beside them.
+  let renderedKept = [];
+  try {
+    const state = JSON.parse(readFileSync(resolve(root, '.claude/wren-state.json'), 'utf8'));
+    renderedKept = (state.kept || []).filter((p) => existsSync(resolve(root, `${p}.new`)));
+  } catch {
+    /* no state file (setup failed early): nothing to report */
+  }
+
+  if (mode !== 'fresh') {
+    const rec = writeRecord({ target: root, plan, oldVersion, newVersion, renderedKept });
+    console.log(closingNotes(plan, renderedKept));
+    console.log(`\n  A record of what was done is in ${rec}.`);
+  }
+  if (setupFailed) {
     console.error('\n  Setup step failed. See the message above; fix and re-run ./setup.sh.');
     process.exit(1);
   }
 
   const cdHint = relative(process.cwd(), root) || '.';
   console.log(
-    `\n  Done. Open the project in Claude Code:\n    cd ${cdHint}\n` +
-    `  then run:  /setup wren   (a guided tour + your first paper)\n` +
-    `  or:        /paper         (jump straight in)\n`
+    mode === 'upgrade'
+      ? `\n  Upgrade done. Open the project in Claude Code:\n    cd ${cdHint}\n`
+      : `\n  Done. Open the project in Claude Code:\n    cd ${cdHint}\n` +
+        `  then run:  /setup wren   (a guided tour + your first paper)\n` +
+        `  or:        /paper         (jump straight in)\n`
   );
 }
 

@@ -6,6 +6,7 @@ CLAUDE_REFERENCE.md
 .mcp.json
 .claude/settings.local.json
 .claude/hooks/protected_paths.txt
+.claude/wren-state.json
 
 # Runtime / ambient
 .current_paper

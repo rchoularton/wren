@@ -67,6 +67,7 @@ nav:
   - Home: index.md
   - Welcome: welcome.md
   - Getting Started: getting-started.md
+  - Upgrading: upgrading.md
   - Concepts: concepts.md
   - Rules history: rules-history.md
   - Skills: skills.md

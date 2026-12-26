@@ -26,6 +26,9 @@ def test_pack_contents():
 
     for required in (
         "bin/create-wren.mjs",
+        "bin/install-plan.mjs",
+        "scripts/setup/release_fingerprints.json",
+        "scripts/setup/build_release_fingerprints.py",
         ".claude/settings.json",
         "papers/example-paper/STATUS.md",
         "scripts/audit/ledger.py",

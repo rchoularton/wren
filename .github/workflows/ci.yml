@@ -47,6 +47,7 @@ jobs:
       - name: Syntax-check .mjs entrypoints
         run: |
           node --check bin/create-wren.mjs
+          node --check bin/install-plan.mjs
           node --check scripts/research_memory/audit.mjs
           node --check scripts/research_memory/bootstrap.mjs
           node --check scripts/research_memory/config.mjs
