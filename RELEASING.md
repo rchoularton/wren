@@ -22,6 +22,13 @@ Replace `X.Y.Z` with the new version throughout.
    ```
    Fix anything it flags before continuing.
 
+   Then check that no real paper is in the folder you publish from:
+   ```bash
+   npm run publish:guard
+   ```
+   It fails if `papers/` holds anything but `README.md` and the blank `example-paper`.
+   `npm publish` runs the same check by itself and stops if it fails.
+
 2. **Update the changelog.** In `CHANGELOG.md`, add a new `## [X.Y.Z] - YYYY-MM-DD` section
    at the top describing what changed (Added / Changed / Fixed). Keep the
    [Keep a Changelog](https://keepachangelog.com/) style.

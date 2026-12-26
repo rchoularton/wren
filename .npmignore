@@ -18,6 +18,14 @@ RUNNING.md
 outputs/_logs/*
 !outputs/_logs/.gitkeep
 
+# Papers: only the blank placeholder ships, never a real paper.
+# scripts/setup/publish_guard.py fails the release if anything else is on disk.
+papers/*
+!papers/README.md
+!papers/example-paper/
+papers/example-paper/*/*
+!papers/example-paper/*/.gitkeep
+
 # Corpus-memory content (structure ships, content does not)
 research_memory/episodic/_external/_by-citekey/*
 !research_memory/episodic/_external/_by-citekey/.gitkeep

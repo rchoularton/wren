@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); versions are int
 
 ## [Unreleased]
 
+### Added
+- A guard so a real paper can never be published inside the package. `.npmignore` now keeps everything under `papers/` out of the tarball except `papers/README.md` and the blank `papers/example-paper`, and `scripts/setup/publish_guard.py` fails if `papers/` on disk holds any other file. `npm publish` runs it by itself (`prepublishOnly`); run it by hand with `npm run publish:guard`. No real paper was ever published; before this, nothing would have stopped one.
+
 ### Changed
 - CI (#67): the test suite now runs on Python 3.9, the oldest version the README promises, as well as the newest Python 3. The two legs are Node 18 with Python 3.9 and Node 20 with the newest Python 3, and each leg fails early if `python3` is not the version it is meant to test. The 3.9 leg runs on Ubuntu 24.04, because the newest GitHub runner image has no Python 3.9 build. Before this, CI ran the newest Python only. The new leg exposed one test whose generated id was 200,000 characters long, which stops a subprocess from starting on Linux; that test now has short explicit ids. No script changed.
 
