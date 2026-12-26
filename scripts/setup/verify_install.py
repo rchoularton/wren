@@ -39,6 +39,9 @@ def fail(msg):
 
 def main() -> None:
     hard_failures = 0
+    if "--root" in sys.argv:
+        global PROJECT_ROOT
+        PROJECT_ROOT = Path(sys.argv[sys.argv.index("--root") + 1]).resolve()
 
     # 1. config
     cfg = PROJECT_ROOT / "research-config.yml"
@@ -51,7 +54,7 @@ def main() -> None:
     # 2. rendered files
     claude_md = PROJECT_ROOT / "CLAUDE.md"
     if claude_md.exists():
-        if "{{" in claude_md.read_text():
+        if "{{" in claude_md.read_bytes().decode("utf-8", "replace"):
             fail("CLAUDE.md still contains unrendered {{TOKENS}}")
             hard_failures += 1
         else:
@@ -80,10 +83,13 @@ def main() -> None:
 
     # 4. memory slug dir
     try:
-        sys.path.insert(0, str(PROJECT_ROOT / "scripts" / "setup"))
-        from render_templates import derive_memory_slug, load_config, dig  # type: ignore
+        # This script's own directory, never the project's copy of the renderer.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import render_templates as rt  # type: ignore
 
-        root = dig(load_config(), "project", "root") or str(PROJECT_ROOT)
+        rt.set_root(PROJECT_ROOT)
+        derive_memory_slug, dig = rt.derive_memory_slug, rt.dig
+        root = dig(rt.load_config(), "project", "root") or str(PROJECT_ROOT)
         slug = derive_memory_slug(root)
         mem = Path.home() / ".claude" / "projects" / slug / "memory"
         if mem.exists():

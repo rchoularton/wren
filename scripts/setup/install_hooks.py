@@ -21,6 +21,14 @@ HOOKS_DIR = PROJECT_ROOT / ".claude" / "hooks"
 MEMORY_SEED = PROJECT_ROOT / ".claude" / "memory-seed" / "MEMORY.md"
 
 
+def set_root(root: Path) -> None:
+    """Act on another project (the installer runs this package's copy of the script on it)."""
+    global PROJECT_ROOT, HOOKS_DIR, MEMORY_SEED
+    PROJECT_ROOT = Path(root).resolve()
+    HOOKS_DIR = PROJECT_ROOT / ".claude" / "hooks"
+    MEMORY_SEED = PROJECT_ROOT / ".claude" / "memory-seed" / "MEMORY.md"
+
+
 def seed_memory_dir() -> None:
     """Create the Claude Code per-project memory dir and seed MEMORY.md if absent."""
     # Single source of truth for the slug (same script dir on sys.path).
@@ -41,7 +49,9 @@ def make_executable(path: Path) -> None:
     path.chmod(st.st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def main() -> None:
+def main(argv: list = ()) -> None:
+    if "--root" in argv:
+        set_root(Path(argv[list(argv).index("--root") + 1]))
     if not HOOKS_DIR.exists():
         print("No .claude/hooks directory — skipping hook install.")
         return
@@ -71,4 +81,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

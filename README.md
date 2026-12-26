@@ -67,6 +67,8 @@ cp research-config.example.yml research-config.yml   # edit a handful of fields
 ./setup.sh
 ```
 
+Already have a Wren project? Run the same command on its folder to upgrade it. Your papers, corpus memory and edited files are kept; see the [upgrade guide](https://rchoularton.github.io/wren/upgrading/). Preview first with `npm create wren@latest my-research -- --dry-run` (the `--` matters: without it npm swallows the flag).
+
 Then open the folder in Claude Code and run `/setup wren` — a guided tour that interviews you, sets up the right tools, and starts your first paper. (Prefer to jump in? Run `/paper`.) See **[QUICKSTART.md](QUICKSTART.md)** for the full first-run walkthrough, or the [Getting Started guide](https://rchoularton.github.io/wren/getting-started/).
 
 ---
